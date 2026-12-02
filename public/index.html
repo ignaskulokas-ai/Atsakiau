@@ -47,6 +47,7 @@ tbody tr{cursor:pointer}tbody tr:hover,tr.on{background:var(--in)}
   <div><label for="f-sim">SIM kortelė (operatorius)</label><select id="f-sim"><option>Bitė</option><option>Tele2</option><option>Telia</option><option>Kita</option></select></div></div>
   <div class="row"><div><label for="f-sub">Prenumerata</label><select id="f-sub"><option>Nėra</option><option>Bazinė</option><option>Standartinė</option><option>Pro</option></select></div>
   <div><label for="f-pay">Mokėjimas</label><select id="f-pay"><option>Sumokėta</option><option>Laukiama</option><option>Vėluoja</option></select></div></div>
+  <label for="f-link">Įmonės peržiūros nuoroda (perduokite savininkui)</label><div class="row" style="flex-wrap:nowrap"><input id="f-link" readonly><button id="cp" style="flex:none">Kopijuoti</button></div>
  </section>
  <section class="card cnt" aria-label="Išsiųstos žinutės"><h2>Išsiųsta žinučių</h2><div class="big" id="n">0</div>
   <h2 style="margin-top:12px">Pagal klientų operatorių</h2><div class="chips" id="st"></div>
@@ -92,7 +93,7 @@ async function fill(){
  ['#det','#inf','#hc','#sim'].forEach(s=>$(s).style.display=c?'':'none');
  if(!c)return;
  K.forEach(k=>{$('#f-'+k).value=c[k]||''});
- $('#n').textContent=c.sent;
+ $('#n').textContent=c.sent;$('#f-link').value=location.origin+'/b/'+c.token;
  try{
   const st=await api('/api/stats/'+c.id);$('#st').innerHTML='';
   if(!st.length)$('#st').textContent='Dar nėra žinučių';
@@ -111,6 +112,7 @@ async function fill(){
  }catch(e){}
 }
 $('#q').oninput=list;
+$('#cp').onclick=async()=>{try{await navigator.clipboard.writeText($('#f-link').value);toast('Nuoroda nukopijuota')}catch(e){$('#f-link').select();toast('Pažymėta, nukopijuokite ranka')}};
 $('#add').onclick=async()=>{try{const r=await api('/api/biz','POST',{});sel=r.id;$('#q').value='';await load();toast('Įmonė sukurta')}catch(e){toast('Klaida: '+e.message)}};
 $('#sv').onclick=async()=>{const b={};K.forEach(k=>b[k]=$('#f-'+k).value);try{await api('/api/biz/'+sel,'PUT',b);await load();toast('Išsaugota ✓')}catch(e){toast('Klaida: '+e.message)}};
 $('#del').onclick=async()=>{const c=items.find(x=>x.id===sel);if(!c||!confirm('Ištrinti „'+c.name+'“ ir visus jos pokalbius?'))return;await api('/api/biz/'+sel,'DELETE');sel=null;await load();toast('Įmonė ištrinta')};
