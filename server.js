@@ -15,6 +15,10 @@ CREATE TABLE IF NOT EXISTS msg(id INTEGER PRIMARY KEY, biz INTEGER, phone TEXT, 
 CREATE TABLE IF NOT EXISTS contact(biz INTEGER, phone TEXT, carrier TEXT, stopped INTEGER DEFAULT 0, PRIMARY KEY(biz, phone));
 CREATE INDEX IF NOT EXISTS msg_i ON msg(biz, phone, id);`);
 
+for (const q of ["ALTER TABLE biz ADD COLUMN token TEXT", "ALTER TABLE contact ADD COLUMN status TEXT DEFAULT 'Naujas'"]) { try { db.exec(q); } catch (e) { /* stulpelis jau yra */ } }
+const newToken = () => crypto.randomBytes(12).toString('hex');
+db.prepare('SELECT id FROM biz WHERE token IS NULL').all().forEach(r => db.prepare('UPDATE biz SET token=? WHERE id=?').run(newToken(), r.id));
+
 const app = express();
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
@@ -117,6 +121,32 @@ app.post('/twilio/sms', async (req, res) => {
   try { const b = bizByNum(req.body.To), t = (req.body.Body || '').trim(); if (b && req.body.From && t) await onSms(b, req.body.From, t); } catch (e) { console.error(e); }
 });
 
+/* ---------- Įmonės (savininko) peržiūra pagal slaptą nuorodą ---------- */
+const bizByToken = t => /^[a-f0-9]{24}$/.test(t) ? db.prepare('SELECT id,name FROM biz WHERE token=?').get(t) : null;
+app.get('/b/:token', (q, r) => {
+  if (!bizByToken(q.params.token)) return r.sendStatus(404);
+  r.set('X-Robots-Tag', 'noindex').sendFile(path.join(__dirname, 'portal.html'));
+});
+app.get('/api/portal/:token', (q, r) => {
+  const b = bizByToken(q.params.token); if (!b) return r.sendStatus(404);
+  const rows = db.prepare('SELECT phone,dir,body,ts FROM msg WHERE biz=? ORDER BY id').all(b.id);
+  const cs = db.prepare('SELECT phone,carrier,stopped,status FROM contact WHERE biz=?').all(b.id);
+  const by = {};
+  rows.forEach(m => { (by[m.phone] = by[m.phone] || []).push(m); });
+  const convs = Object.keys(by).map(p => {
+    const c = cs.find(x => x.phone === p) || {}, ms = by[p];
+    return { phone: p, carrier: c.carrier || '', stopped: !!c.stopped, status: c.status || 'Naujas', last: ms[ms.length - 1].ts, calls: ms.filter(m => m.dir === 'call').length, msgs: ms };
+  }).sort((a, b) => b.last - a.last);
+  r.json({ name: b.name, convs });
+});
+app.post('/api/portal/:token/status', (q, r) => {
+  const b = bizByToken(q.params.token); if (!b) return r.sendStatus(404);
+  const st = String(q.body.status || '');
+  if (!['Naujas', 'Susisiekta', 'Užsakyta', 'Prarasta'].includes(st)) return r.sendStatus(400);
+  db.prepare('UPDATE contact SET status=? WHERE biz=? AND phone=?').run(st, b.id, String(q.body.phone || ''));
+  r.json({ ok: 1 });
+});
+
 /* ---------- Administravimas (slaptažodis) ---------- */
 const auth = (req, res, next) => {
   const h = req.get('Authorization') || '';
@@ -135,7 +165,7 @@ app.get('/api/biz', (q, r) => r.json(db.prepare("SELECT b.*,(SELECT COUNT(*) FRO
 app.post('/api/biz', (q, r) => {
   try {
     const d = pick({ name: 'Nauja įmonė', sim: 'Bitė', sub: 'Nėra', pay: 'Laukiama', mode: MODE_AI, tpl: TPL, ...q.body });
-    const i = db.prepare('INSERT INTO biz(name,number,owner,sim,sub,pay,descr,prices,mode,tpl) VALUES(@name,@number,@owner,@sim,@sub,@pay,@descr,@prices,@mode,@tpl)').run({ ...d, number: d.number || null });
+    const i = db.prepare('INSERT INTO biz(name,number,owner,sim,sub,pay,descr,prices,mode,tpl,token) VALUES(@name,@number,@owner,@sim,@sub,@pay,@descr,@prices,@mode,@tpl,@token)').run({ ...d, number: d.number || null, token: newToken() });
     r.json({ id: i.lastInsertRowid });
   } catch (e) { r.status(400).json({ error: e.message }); }
 });
