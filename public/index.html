@@ -57,6 +57,11 @@ tbody tr{cursor:pointer}tbody tr:hover,tr.on{background:var(--in)}
  <label for="f-tpl">Žinutė po praleisto skambučio ({business_name})</label><textarea id="f-tpl" rows="3"></textarea>
  <div class="row" style="margin-top:14px"><button class="pri" id="sv" style="flex:none">Išsaugoti</button><button class="dng" id="del" style="flex:none">Ištrinti įmonę</button></div>
 </section>
+<section class="card" id="sim" aria-label="Testavimas"><h2>Testavimas (be Twilio)</h2>
+ <div class="row"><div><label for="s-phone">Kliento numeris</label><input id="s-phone" value="+37060000001" type="tel"></div>
+ <div><label for="s-car">Kliento operatorius</label><select id="s-car"><option>Bitė</option><option>Tele2</option><option>Telia</option></select></div></div>
+ <button id="s-call" style="margin-top:10px">📵 Imituoti praleistą skambutį</button>
+ <label for="s-txt">Klientas rašo</label><div class="row" style="flex-wrap:nowrap"><input id="s-txt" placeholder="Pvz. Reikia stabdžių remonto"><button class="pri" id="s-send" style="flex:none">Siųsti</button></div></section>
 <section class="card" id="hc" aria-label="Pokalbių istorija"><h2>Pokalbių istorija</h2><div class="hist" id="hist"></div></section>
 <div id="t" role="status"></div>
 </main>
@@ -82,7 +87,7 @@ function list(){
 }
 async function fill(){
  const c=items.find(x=>x.id===sel);
- ['#det','#inf','#hc'].forEach(s=>$(s).style.display=c?'':'none');
+ ['#det','#inf','#hc','#sim'].forEach(s=>$(s).style.display=c?'':'none');
  if(!c)return;
  K.forEach(k=>{$('#f-'+k).value=c[k]||''});
  $('#n').textContent=c.sent;
@@ -103,6 +108,8 @@ $('#q').oninput=list;
 $('#add').onclick=async()=>{try{const r=await api('/api/biz','POST',{});sel=r.id;$('#q').value='';await load();toast('Įmonė sukurta')}catch(e){toast('Klaida: '+e.message)}};
 $('#sv').onclick=async()=>{const b={};K.forEach(k=>b[k]=$('#f-'+k).value);try{await api('/api/biz/'+sel,'PUT',b);await load();toast('Išsaugota ✓')}catch(e){toast('Klaida: '+e.message)}};
 $('#del').onclick=async()=>{const c=items.find(x=>x.id===sel);if(!c||!confirm('Ištrinti „'+c.name+'“ ir visus jos pokalbius?'))return;await api('/api/biz/'+sel,'DELETE');sel=null;await load();toast('Įmonė ištrinta')};
+async function sim(kind){const b={biz:sel,phone:$('#s-phone').value.trim(),carrier:$('#s-car').value,text:$('#s-txt').value.trim()};if(kind==='sms'&&!b.text)return;toast('Palaukite…');try{await api('/api/sim/'+kind,'POST',b);if(kind==='sms')$('#s-txt').value='';await load();toast('Atlikta')}catch(e){toast('Klaida: '+e.message)}}
+$('#s-call').onclick=()=>sim('call');$('#s-send').onclick=()=>sim('sms');
 load().catch(e=>toast('Nepavyko įkelti: '+e.message));
 setInterval(()=>{if(document.visibilityState==='visible'&&document.activeElement.tagName!=='TEXTAREA'&&document.activeElement.tagName!=='INPUT')load().catch(()=>{})},15000);
 </script></body></html>
