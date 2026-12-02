@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="lt"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Praleisti skambučiai ir žinutės</title>
+<style>
+:root{--bg:#F7F8FA;--c:#fff;--tx:#0B1B3A;--m:#64708a;--bd:#e4e8ef;--ac:#14B8A6;--in:#eef2f7;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root{--bg:#0A1224;--c:#111C33;--tx:#E6ECF7;--m:#8d9bb8;--bd:#22304F;--in:#17233f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:980px;margin:0 auto;padding:16px;display:grid;gap:14px}
+h1{font-size:22px;margin:0}h2{font-size:15px;margin:0 0 8px}
+.card{background:var(--c);border:1px solid var(--bd);border-radius:16px;padding:14px}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.kpi small{display:block;color:var(--m);font-size:12px}.kpi b{font-size:26px;font-variant-numeric:tabular-nums}
+.split{display:grid;gap:14px}
+.conv{display:flex;justify-content:space-between;gap:8px;align-items:center;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--bd);padding:10px 4px;min-height:56px;font:inherit;color:inherit;cursor:pointer}
+.conv:hover,.conv.on{background:var(--in)}
+.conv small{color:var(--m)}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:600;background:#dbeafe;color:#1d4ed8;white-space:nowrap}
+.hist{display:grid;gap:6px;max-height:460px;overflow:auto;padding:4px}
+.m{padding:8px 12px;border-radius:14px;max-width:85%;background:var(--in);font-size:14px;word-wrap:break-word}
+.m.in{justify-self:end;background:var(--ac);color:#fff}
+.m.call{justify-self:center;font-size:12px;color:var(--m);background:none}
+.m small{display:block;opacity:.7;font-size:11px}
+select{font:inherit;color:inherit;min-height:44px;border:1px solid var(--bd);border-radius:12px;padding:6px 10px;background:var(--c)}
+.empty{text-align:center;color:var(--m);padding:24px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+@media(min-width:760px){.split{grid-template-columns:340px 1fr}}
+</style></head>
+<body><main>
+<div class="top"><h1 id="nm">Įkeliama…</h1><small style="color:var(--m)">Atsinaujina automatiškai</small></div>
+<div class="kpis"><div class="card kpi"><small>Praleisti skambučiai</small><b id="k1">0</b></div><div class="card kpi"><small>Pokalbiai</small><b id="k2">0</b></div><div class="card kpi"><small>Naujų (neapdorotų)</small><b id="k3">0</b></div></div>
+<div class="split">
+ <section class="card" style="padding:6px"><div id="list"></div></section>
+ <section class="card" id="det"><div class="empty">Pasirinkite pokalbį iš sąrašo.</div></section>
+</div></main>
+<script>
+const $=s=>document.querySelector(s),T=location.pathname.split('/').pop(),ST=['Naujas','Susisiekta','Užsakyta','Prarasta'];
+let D=null,sel=null;
+const fmt=t=>new Date(t).toLocaleString('lt-LT',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+async function load(){
+ try{const r=await fetch('/api/portal/'+T);if(!r.ok)throw 0;D=await r.json()}catch(e){$('#nm').textContent='Nuoroda neteisinga';return}
+ $('#nm').textContent=D.name+' – praleisti skambučiai';document.title=D.name;
+ $('#k1').textContent=D.convs.reduce((a,c)=>a+c.calls,0);$('#k2').textContent=D.convs.length;
+ $('#k3').textContent=D.convs.filter(c=>c.status==='Naujas').length;
+ list();show();
+}
+function list(){
+ const l=$('#list');l.innerHTML='';
+ if(!D.convs.length){l.innerHTML='<div class="empty">Kol kas nėra praleistų skambučių ar žinučių.</div>';return}
+ D.convs.forEach(c=>{const b=document.createElement('button');b.className='conv'+(c.phone===sel?' on':'');
+  const a=document.createElement('span'),n=document.createElement('b');n.textContent=c.phone;a.appendChild(n);a.appendChild(document.createElement('br'));
+  const s=document.createElement('small');const last=c.msgs[c.msgs.length-1];s.textContent=fmt(c.last)+' · '+(last.dir==='call'?'Praleistas skambutis':last.body.slice(0,28));a.appendChild(s);
+  const g=document.createElement('span');g.className='badge';g.textContent=c.stopped?'Atsisakė':c.status;b.appendChild(a);b.appendChild(g);
+  b.onclick=()=>{sel=c.phone;list();show();document.getElementById('det').scrollIntoView({behavior:'smooth'})};l.appendChild(b)});
+}
+function show(){
+ const c=D&&D.convs.find(x=>x.phone===sel);if(!c)return;const d=$('#det');d.innerHTML='';
+ const h=document.createElement('div');h.style.cssText='display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px';
+ const t=document.createElement('div');const a=document.createElement('a');a.href='tel:'+c.phone;a.textContent='📞 '+c.phone;a.style.cssText='color:var(--ac);font-weight:600';t.appendChild(a);
+ if(c.carrier){const s=document.createElement('small');s.style.color='var(--m)';s.textContent=' · '+c.carrier;t.appendChild(s)}
+ const sl=document.createElement('select');sl.setAttribute('aria-label','Statusas');ST.forEach(s=>{const o=document.createElement('option');o.textContent=s;if(s===c.status)o.selected=true;sl.appendChild(o)});
+ sl.onchange=async()=>{await fetch('/api/portal/'+T+'/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:c.phone,status:sl.value})});load()};
+ h.appendChild(t);h.appendChild(sl);d.appendChild(h);
+ const hi=document.createElement('div');hi.className='hist';
+ c.msgs.forEach(m=>{const e=document.createElement('div');e.className='m '+m.dir;e.textContent=m.dir==='call'?'📵 Praleistas skambutis · '+fmt(m.ts):m.body;
+  if(m.dir!=='call'){const s=document.createElement('small');s.textContent=(m.dir==='in'?'Klientas':'Asistentas')+' · '+fmt(m.ts);e.appendChild(s)}hi.appendChild(e)});
+ d.appendChild(hi);hi.scrollTop=hi.scrollHeight;
+}
+load();setInterval(()=>{if(document.visibilityState==='visible')load()},15000);
+</script></body></html>
