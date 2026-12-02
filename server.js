@@ -48,19 +48,84 @@ async function carrier(b, phone) { // operatorius nustatomas vieną kartą per n
 }
 const bizByNum = n => db.prepare('SELECT * FROM biz WHERE number=?').get(n);
 
-/* ---------- AI atsakymas (Claude) ---------- */
+
+/* ---------- AI atsakymas (Gemini) ---------- */
 async function ai(b, ms) {
-  const sys = `Esi įmonės „${b.name}“ SMS asistentas. Rašyk TIK lietuviškai, trumpai (iki 300 simbolių), mandagiai.
-Įmonės aprašymas:\n${b.descr}\nPaslaugos ir kainos:\n${b.prices}\n
-Taisyklės: kainas ir paslaugas minėk tik iš šio sąrašo ir niekada nieko neišsigalvok; jei nežinai, sakyk, kad savininkas pasakys paskambinęs. Paeiliui išsiaiškink: kokios paslaugos reikia, kliento vardą, patogų laiką. Kai turi visus tris, padėkok, pasakyk, kad savininkas netrukus perskambins, ir pačioje pabaigoje pridėk žymą [PERDUOTI].`;
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': E.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: MODEL, max_tokens: 300, system: sys, messages: ms })
-  });
-  const j = await r.json();
-  if (!j.content) console.error('AI klaida', JSON.stringify(j));
-  return (j.content && j.content[0] && j.content[0].text) || '';
+  try {
+    if (!E.GEMINI_API_KEY) {
+      console.error('Trūksta GEMINI_API_KEY');
+      return '';
+    }
+
+    const sys = `Esi įmonės „${b.name}“ SMS asistentas.
+Rašyk TIK lietuviškai, trumpai (iki 300 simbolių), mandagiai.
+
+Įmonės aprašymas:
+${b.descr}
+
+Paslaugos ir kainos:
+${b.prices}
+
+Taisyklės:
+- Kainas ir paslaugas minėk tik iš pateikto sąrašo.
+- Niekada nieko neišgalvok.
+- Jei nežinai, sakyk, kad savininkas pasakys paskambinęs.
+- Paeiliui išsiaiškink:
+1. Kokios paslaugos reikia.
+2. Kliento vardą.
+3. Patogų laiką.
+- Kai turi visus tris atsakymus, padėkok ir pasakyk, kad savininkas netrukus perskambins.
+- Pačioje pabaigoje pridėk žymą [PERDUOTI].
+- Žymos [PERDUOTI] klientui nerodyk kaip atskiro teksto.`;
+
+    const contents = ms.map(m => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }]
+    }));
+
+    const response = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': E.GEMINI_API_KEY
+        },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: sys }]
+          },
+          contents: contents,
+          generationConfig: {
+            maxOutputTokens: 300
+          }
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      console.error('Gemini API klaida:', response.status, result);
+      return '';
+    }
+
+    const reply = result.candidates?.[0]?.content?.parts
+      ?.map(part => part.text || '')
+      .join('')
+      .trim();
+
+    if (!reply) {
+      console.error('Gemini negrąžino atsakymo:', result);
+      return '';
+    }
+
+    return reply;
+
+  } catch (error) {
+    console.error('AI funkcijos klaida:', error);
+    return '';
+  }
 }
 
 /* ---------- Webhook: praleistas skambutis ---------- */
