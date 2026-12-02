@@ -28,9 +28,10 @@ tbody tr{cursor:pointer}tbody tr:hover,tr.on{background:var(--in)}
 .m{padding:8px 12px;border-radius:14px;max-width:85%;background:var(--in);font-size:14px;word-wrap:break-word}
 .m.in{justify-self:end;background:var(--ac);color:#fff}.m.call{justify-self:center;font-size:12px;color:var(--m)}
 .m small{display:block;opacity:.7;font-size:11px}
+.sent{text-align:left;max-height:320px;margin-top:6px}
 .empty{text-align:center;color:var(--m);padding:20px}
 #t{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:10px 16px;border-radius:12px;opacity:0;transition:.2s;pointer-events:none}#t.on{opacity:1}
-@media(min-width:760px){.mid{grid-template-columns:2fr 1fr}}
+@media(min-width:760px){.mid{grid-template-columns:1fr 1fr}}
 </style></head>
 <body><main>
 <h1>Atsakau · Įmonių valdymas</h1>
@@ -48,7 +49,8 @@ tbody tr{cursor:pointer}tbody tr:hover,tr.on{background:var(--in)}
   <div><label for="f-pay">Mokėjimas</label><select id="f-pay"><option>Sumokėta</option><option>Laukiama</option><option>Vėluoja</option></select></div></div>
  </section>
  <section class="card cnt" aria-label="Išsiųstos žinutės"><h2>Išsiųsta žinučių</h2><div class="big" id="n">0</div>
-  <h2 style="margin-top:12px">Pagal klientų operatorių</h2><div class="chips" id="st"></div></section>
+  <h2 style="margin-top:12px">Pagal klientų operatorių</h2><div class="chips" id="st"></div>
+  <h2 style="margin-top:14px">Išsiųstų žinučių istorija</h2><div class="hist sent" id="sentl"></div></section>
 </div>
 <section class="card" id="inf" aria-label="Įmonės informacija"><h2>Įmonės informacija</h2>
  <label for="f-descr">Aprašymas</label><textarea id="f-descr" rows="3" placeholder="Kuo užsiima įmonė, adresas, darbo laikas…"></textarea>
@@ -96,6 +98,10 @@ async function fill(){
   if(!st.length)$('#st').textContent='Dar nėra žinučių';
   st.forEach(s=>{const e=document.createElement('span');e.textContent=s.carrier+': '+s.n;$('#st').appendChild(e)});
   const cv=await api('/api/conv/'+c.id),h=$('#hist');h.innerHTML='';
+  const sl=$('#sentl');sl.innerHTML='';const outs=cv.filter(m=>m.dir==='out');
+  if(!outs.length)sl.innerHTML='<div class="empty">Dar nieko neišsiųsta</div>';
+  outs.forEach(m=>{const e=document.createElement('div');e.className='m';e.textContent=m.body;
+   const s=document.createElement('small');s.textContent='→ '+m.phone+' · '+(m.carrier||'?')+' · '+new Date(m.ts).toLocaleString('lt-LT');e.appendChild(s);sl.appendChild(e)});
   if(!cv.length)h.innerHTML='<div class="empty">Pokalbių dar nėra</div>';
   cv.reverse().forEach(m=>{const e=document.createElement('div');e.className='m '+m.dir;
    e.textContent=m.dir==='call'?'📵 '+m.phone+' – praleistas skambutis':m.body;
