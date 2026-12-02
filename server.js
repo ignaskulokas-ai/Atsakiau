@@ -2,8 +2,9 @@
 const express = require('express'), crypto = require('crypto'), path = require('path'), fs = require('fs');
 const { DatabaseSync } = require('node:sqlite'); // įmontuota Node, nereikia diegti
 const E = process.env, PORT = E.PORT || 3000, DIR = E.DATA_DIR || '.';
-const MODEL = E.MODEL || 'claude-haiku-5-5';
+const GEMINI_MODEL = E.GEMINI_MODEL || 'gemini-2.5-flash';
 const BASE = (E.BASE_URL || '').replace(/\/$/, '');
+const CARRIERS = ['Bitė', 'Tele2', 'Telia'];
 const MODE_AI = 'Automatinis SMS + AI pokalbis', MODE_OWNER = 'Tik pranešti savininkui';
 
 fs.mkdirSync(DIR, { recursive: true });
@@ -29,7 +30,9 @@ function twilioOk(req) { // patikrina, kad užklausa tikrai iš Twilio
 }
 const tw = (u, o = {}) => fetch(u, { ...o, headers: { Authorization: 'Basic ' + Buffer.from(E.TWILIO_SID + ':' + E.TWILIO_TOKEN).toString('base64') } });
 const log = (b, phone, dir, body) => db.prepare('INSERT INTO msg(biz,phone,dir,body,ts) VALUES(?,?,?,?,?)').run(b, phone, dir, body, Date.now());
+const DRY = E.DRY_RUN === '1'; // testavimo režimas: SMS nesiunčiami, Twilio nereikalingas, nieko nekainuoja
 async function sms(b, to, body, logIt = true) {
+  if (DRY) { if (logIt) log(b.id, to, 'out', body); return; }
   const r = await tw(`https://api.twilio.com/2010-04-01/Accounts/${E.TWILIO_SID}/Messages.json`, { method: 'POST', body: new URLSearchParams({ To: to, From: b.number, Body: body }) });
   if (!r.ok) { console.error('SMS klaida', r.status, await r.text()); return; }
   if (logIt) log(b.id, to, 'out', body);
@@ -38,140 +41,80 @@ async function carrier(b, phone) { // operatorius nustatomas vieną kartą per n
   const c = db.prepare('SELECT * FROM contact WHERE biz=? AND phone=?').get(b.id, phone);
   if (c) return c;
   let name = 'Nežinomas';
-  try {
-    const r = await tw('https://lookups.twilio.com/v2/PhoneNumbers/' + encodeURIComponent(phone) + '?Fields=line_type_intelligence');
-    const j = await r.json();
-    name = (j.line_type_intelligence && j.line_type_intelligence.carrier_name) || name;
-  } catch (e) { console.error('Lookup klaida', e.message); }
+  if (!DRY) {
+    try {
+      const r = await tw('https://lookups.twilio.com/v2/PhoneNumbers/' + encodeURIComponent(phone) + '?Fields=line_type_intelligence');
+      const j = await r.json();
+      name = (j.line_type_intelligence && j.line_type_intelligence.carrier_name) || name;
+    } catch (e) { console.error('Lookup klaida', e.message); }
+  }
   db.prepare('INSERT OR IGNORE INTO contact(biz,phone,carrier) VALUES(?,?,?)').run(b.id, phone, name);
   return { biz: b.id, phone, carrier: name, stopped: 0 };
 }
 const bizByNum = n => db.prepare('SELECT * FROM biz WHERE number=?').get(n);
 
-
-/* ---------- AI atsakymas (Gemini) ---------- */
+/* ---------- AI atsakymas (Google Gemini) ---------- */
 async function ai(b, ms) {
-  try {
-    if (!E.GEMINI_API_KEY) {
-      console.error('Trūksta GEMINI_API_KEY');
-      return '';
-    }
+  const sys = `Esi įmonės „${b.name}“ SMS asistentas. Rašyk TIK lietuviškai, trumpai (iki 300 simbolių), mandagiai.
+Įmonės aprašymas:\n${b.descr}\nPaslaugos ir kainos:\n${b.prices}\n
+Taisyklės: kainas ir paslaugas minėk tik iš šio sąrašo ir niekada nieko neišsigalvok; jei nežinai, sakyk, kad savininkas pasakys paskambinęs. Paeiliui išsiaiškink: kokios paslaugos reikia, kliento vardą, patogų laiką. Kai turi visus tris, padėkok, pasakyk, kad savininkas netrukus perskambins, ir pačioje pabaigoje pridėk žymą [PERDUOTI].`;
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+    method: 'POST',
+    headers: { 'x-goog-api-key': E.GEMINI_API_KEY || '', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: sys }] },
+      contents: ms.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+      generationConfig: { maxOutputTokens: 1000 }
+    })
+  });
+  const j = await r.json();
+  const parts = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
+  if (!parts) console.error('AI klaida', JSON.stringify(j));
+  return parts ? parts.map(p => p.text || '').join('') : '';
+}
 
-    const sys = `Esi įmonės „${b.name}“ SMS asistentas.
-Rašyk TIK lietuviškai, trumpai (iki 300 simbolių), mandagiai.
-
-Įmonės aprašymas:
-${b.descr}
-
-Paslaugos ir kainos:
-${b.prices}
-
-Taisyklės:
-- Kainas ir paslaugas minėk tik iš pateikto sąrašo.
-- Niekada nieko neišgalvok.
-- Jei nežinai, sakyk, kad savininkas pasakys paskambinęs.
-- Paeiliui išsiaiškink:
-1. Kokios paslaugos reikia.
-2. Kliento vardą.
-3. Patogų laiką.
-- Kai turi visus tris atsakymus, padėkok ir pasakyk, kad savininkas netrukus perskambins.
-- Pačioje pabaigoje pridėk žymą [PERDUOTI].
-- Žymos [PERDUOTI] klientui nerodyk kaip atskiro teksto.`;
-
-    const contents = ms.map(m => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }]
-    }));
-
-    const response = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': E.GEMINI_API_KEY
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: sys }]
-          },
-          contents: contents,
-          generationConfig: {
-            maxOutputTokens: 300
-          }
-        })
-      }
-    );
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      console.error('Gemini API klaida:', response.status, result);
-      return '';
-    }
-
-    const reply = result.candidates?.[0]?.content?.parts
-      ?.map(part => part.text || '')
-      .join('')
-      .trim();
-
-    if (!reply) {
-      console.error('Gemini negrąžino atsakymo:', result);
-      return '';
-    }
-
-    return reply;
-
-  } catch (error) {
-    console.error('AI funkcijos klaida:', error);
-    return '';
+/* ---------- Pagrindinė logika (naudoja ir Twilio, ir testavimas) ---------- */
+async function onMissed(b, from) {
+  log(b.id, from, 'call', 'Praleistas skambutis');
+  const c = await carrier(b, from);
+  if (c.stopped) return;
+  if (b.mode === MODE_OWNER) { if (b.owner) await sms(b, b.owner, 'Praleistas skambutis iš ' + from, false); return; }
+  await sms(b, from, b.tpl.replace(/\{business_name\}/g, b.name));
+}
+async function onSms(b, from, text) {
+  log(b.id, from, 'in', text);
+  const c = await carrier(b, from);
+  if (/^(stop|atsisakau)\b/i.test(text)) { db.prepare('UPDATE contact SET stopped=1 WHERE biz=? AND phone=?').run(b.id, from); return; }
+  if (c.stopped) return;
+  if (b.mode !== MODE_AI) { if (b.owner) await sms(b, b.owner, `Žinutė iš ${from}: ${text}`, false); return; }
+  const hist = db.prepare("SELECT dir,body FROM msg WHERE biz=? AND phone=? AND dir IN('in','out') ORDER BY id DESC LIMIT 14").all(b.id, from).reverse();
+  const ms = [];
+  for (const m of hist) { // reikia kintančių user/assistant žinučių
+    const role = m.dir === 'in' ? 'user' : 'assistant';
+    if (ms.length && ms[ms.length - 1].role === role) ms[ms.length - 1].content += '\n' + m.body; else ms.push({ role, content: m.body });
+  }
+  if (ms[0].role !== 'user') ms.unshift({ role: 'user', content: '(klientas skambino ir nesulaukė atsakymo)' });
+  let reply = (await ai(b, ms)).trim();
+  if (!reply) return;
+  const done = reply.includes('[PERDUOTI]');
+  reply = reply.replace('[PERDUOTI]', '').trim();
+  await sms(b, from, reply);
+  if (done && b.owner) {
+    const said = hist.filter(m => m.dir === 'in').map(m => m.body).join(' | ');
+    await sms(b, b.owner, `Naujas klientas ${from}: ${said}`.slice(0, 450), false);
   }
 }
 
-/* ---------- Webhook: praleistas skambutis ---------- */
+/* ---------- Twilio webhooks ---------- */
 app.post('/twilio/voice', async (req, res) => {
   if (!twilioOk(req)) return res.sendStatus(403);
   res.type('text/xml').send(xml('<Reject reason="busy"/>'));
-  try {
-    const b = bizByNum(req.body.To), from = req.body.From;
-    if (!b || !from) return;
-    log(b.id, from, 'call', 'Praleistas skambutis');
-    const c = await carrier(b, from);
-    if (c.stopped) return;
-    if (b.mode === MODE_OWNER) { if (b.owner) await sms(b, b.owner, 'Praleistas skambutis iš ' + from, false); return; }
-    await sms(b, from, b.tpl.replace(/\{business_name\}/g, b.name));
-  } catch (e) { console.error(e); }
+  try { const b = bizByNum(req.body.To); if (b && req.body.From) await onMissed(b, req.body.From); } catch (e) { console.error(e); }
 });
-
-/* ---------- Webhook: gauta žinutė ---------- */
 app.post('/twilio/sms', async (req, res) => {
   if (!twilioOk(req)) return res.sendStatus(403);
   res.type('text/xml').send(xml());
-  try {
-    const b = bizByNum(req.body.To), from = req.body.From, text = (req.body.Body || '').trim();
-    if (!b || !from || !text) return;
-    log(b.id, from, 'in', text);
-    const c = await carrier(b, from);
-    if (/^(stop|atsisakau)\b/i.test(text)) { db.prepare('UPDATE contact SET stopped=1 WHERE biz=? AND phone=?').run(b.id, from); return; }
-    if (c.stopped) return;
-    if (b.mode !== MODE_AI) { if (b.owner) await sms(b, b.owner, `Žinutė iš ${from}: ${text}`, false); return; }
-    const hist = db.prepare("SELECT dir,body FROM msg WHERE biz=? AND phone=? AND dir IN('in','out') ORDER BY id DESC LIMIT 14").all(b.id, from).reverse();
-    const ms = [];
-    for (const m of hist) { // Claude reikia kintančių user/assistant žinučių
-      const role = m.dir === 'in' ? 'user' : 'assistant';
-      if (ms.length && ms[ms.length - 1].role === role) ms[ms.length - 1].content += '\n' + m.body; else ms.push({ role, content: m.body });
-    }
-    if (ms[0].role !== 'user') ms.unshift({ role: 'user', content: '(klientas skambino ir nesulaukė atsakymo)' });
-    let reply = (await ai(b, ms)).trim();
-    if (!reply) return;
-    const done = reply.includes('[PERDUOTI]');
-    reply = reply.replace('[PERDUOTI]', '').trim();
-    await sms(b, from, reply);
-    if (done && b.owner) {
-      const said = hist.filter(m => m.dir === 'in').map(m => m.body).join(' | ');
-      await sms(b, b.owner, `Naujas klientas ${from}: ${said}`.slice(0, 450), false);
-    }
-  } catch (e) { console.error(e); }
+  try { const b = bizByNum(req.body.To), t = (req.body.Body || '').trim(); if (b && req.body.From && t) await onSms(b, req.body.From, t); } catch (e) { console.error(e); }
 });
 
 /* ---------- Administravimas (slaptažodis) ---------- */
@@ -211,5 +154,17 @@ app.delete('/api/biz/:id', (q, r) => {
 });
 app.get('/api/stats/:id', (q, r) => r.json(db.prepare("SELECT COALESCE(c.carrier,'Nežinomas') carrier, COUNT(*) n FROM msg m LEFT JOIN contact c ON c.biz=m.biz AND c.phone=m.phone WHERE m.biz=? AND m.dir IN('in','out') GROUP BY 1 ORDER BY n DESC").all(+q.params.id)));
 app.get('/api/conv/:id', (q, r) => r.json(db.prepare("SELECT m.phone,m.dir,m.body,m.ts,c.carrier FROM msg m LEFT JOIN contact c ON c.biz=m.biz AND c.phone=m.phone WHERE m.biz=? ORDER BY m.id DESC LIMIT 300").all(+q.params.id)));
+
+/* ---------- Testavimas be Twilio (veikia tik su DRY_RUN=1) ---------- */
+function simPrep(q) {
+  if (!DRY) throw new Error('Testavimui Render nustatykite DRY_RUN=1');
+  const b = db.prepare('SELECT * FROM biz WHERE id=?').get(+q.body.biz), from = String(q.body.phone || '').trim();
+  if (!b || !from) throw new Error('Trūksta įmonės ar telefono');
+  const car = CARRIERS.includes(q.body.carrier) ? q.body.carrier : 'Nežinomas';
+  db.prepare('INSERT INTO contact(biz,phone,carrier) VALUES(?,?,?) ON CONFLICT(biz,phone) DO UPDATE SET carrier=excluded.carrier').run(b.id, from, car);
+  return { b, from };
+}
+app.post('/api/sim/call', async (q, r) => { try { const s = simPrep(q); await onMissed(s.b, s.from); r.json({ ok: 1 }); } catch (e) { r.status(400).json({ error: e.message }); } });
+app.post('/api/sim/sms', async (q, r) => { try { const s = simPrep(q), t = String(q.body.text || '').trim(); if (!t) throw new Error('Tuščia žinutė'); await onSms(s.b, s.from, t); r.json({ ok: 1 }); } catch (e) { r.status(400).json({ error: e.message }); } });
 
 app.listen(PORT, () => console.log('Atsakau veikia, prievadas ' + PORT));
