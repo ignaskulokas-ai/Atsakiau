@@ -1,13 +1,13 @@
 /* Atsakau – serveris: praleisti skambučiai -> SMS -> AI pokalbis -> administravimas */
 const express = require('express'), crypto = require('crypto'), path = require('path'), fs = require('fs');
-const Database = require('better-sqlite3');
+const { DatabaseSync } = require('node:sqlite'); // įmontuota Node, nereikia diegti
 const E = process.env, PORT = E.PORT || 3000, DIR = E.DATA_DIR || '.';
 const MODEL = E.MODEL || 'claude-haiku-5-5';
 const BASE = (E.BASE_URL || '').replace(/\/$/, '');
 const MODE_AI = 'Automatinis SMS + AI pokalbis', MODE_OWNER = 'Tik pranešti savininkui';
 
 fs.mkdirSync(DIR, { recursive: true });
-const db = new Database(path.join(DIR, 'atsakau.db'));
+const db = new DatabaseSync(path.join(DIR, 'atsakau.db'));
 db.exec(`
 CREATE TABLE IF NOT EXISTS biz(id INTEGER PRIMARY KEY, name TEXT, number TEXT UNIQUE, owner TEXT, sim TEXT, sub TEXT, pay TEXT, descr TEXT, prices TEXT, mode TEXT, tpl TEXT);
 CREATE TABLE IF NOT EXISTS msg(id INTEGER PRIMARY KEY, biz INTEGER, phone TEXT, dir TEXT, body TEXT, ts INTEGER);
